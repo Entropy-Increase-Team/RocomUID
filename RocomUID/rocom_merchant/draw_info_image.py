@@ -12,7 +12,6 @@ from gsuid_core.utils.image.image_tools import get_pic
 from ..rocom_config.rocom_config import RC_CONFIG
 from ..utils.fonts.rocom_fonts import rc_font_40, skill_font_18, skill_font_26
 from ..utils.image.image_tools import get_footer_w, FOOTER
-from .axin_style import draw_merchant_info_axin
 
 TEXT_PATH = Path(__file__).parent / 'texture2D'
 
@@ -74,6 +73,59 @@ CLASSIC_ROUND_WINDOWS = [
     ['3', 16, 19],
     ['4', 20, 23],
 ]
+
+# 商品售卖时段
+ALL_DAY_TITLE = '全天在售'
+ALL_DAY_PERIOD_TEXT = '08:00 ~ 24:00'
+ALL_DAY_TIME_COLOR = (255, 186, 92, 255)
+ALL_DAY_BAR_BG = (163, 122, 52, 255)
+
+_ALL_DAY_START_CLOCK = '08:00'
+_ALL_DAY_END_CLOCKS = ('00:00', '24:00', '23:59')
+
+
+def _clock_text(value) -> str:
+    text = str(value or '').strip()
+    return text.split()[-1] if text else ''
+
+
+def is_all_day_product(product) -> bool:
+    """这件商品是不是「全天在售」。"""
+    if not isinstance(product, dict):
+        return False
+    return (
+        _clock_text(product.get('starttime')) == _ALL_DAY_START_CLOCK
+        and _clock_text(product.get('endtime')) in _ALL_DAY_END_CLOCKS
+    )
+
+
+def _round_key_order(round_key) -> int:
+    try:
+        return int(round_key)
+    except (TypeError, ValueError):
+        return 99
+
+
+def collect_all_day_products(rounds) -> list:
+    if not isinstance(rounds, dict):
+        return []
+
+    collected = []
+    seen = set()
+    for round_key in sorted(rounds.keys(), key=_round_key_order):
+        round_data = rounds.get(round_key) or {}
+        products = round_data.get('products') if isinstance(round_data, dict) else None
+        if not isinstance(products, list):
+            continue
+        for product in products:
+            if not is_all_day_product(product):
+                continue
+            name = str(product.get('name') or product.get('goods_id') or '')
+            if name in seen:
+                continue
+            seen.add(name)
+            collected.append(product)
+    return collected
 
 
 def _fit_font(text: str, base_size: int, max_width: int) -> ImageFont.FreeTypeFont:
@@ -320,20 +372,28 @@ async def _draw_goods_card(img: Image.Image, item: dict, index: int, top: int) -
     draw.text((unit_x + 2, unit_y + 4), '个', font=font_unit, fill=CREAM, stroke_width=8, stroke_fill=CREAM)
     draw.text((unit_x, unit_y), '个', font=font_unit, fill=price_gray)
 
-    # 限购信息
-    remaining = str(item.get('remainingStr') or item.get('limit') or '')
-    if not remaining:
-        buy_limit = item.get('buy_limit_num') or item.get('limit_num') or item.get('limitNum')
-        if buy_limit:
-            remaining = f'本轮限购{buy_limit}个'
-        else:
-            remaining = f"{item.get('starttime', '')} {item.get('endtime', '')}".strip() or '本轮限购--个'
+    # 限购信息：全天在售的商品单列一条「全天在售」
+    is_all_day = is_all_day_product(item)
+    buy_limit = item.get('buy_limit_num') or item.get('limit_num') or item.get('limitNum')
+    if is_all_day:
+        remaining = f'{ALL_DAY_TITLE} 限购{buy_limit}个' if buy_limit else ALL_DAY_TITLE
+    else:
+        remaining = str(item.get('remainingStr') or item.get('limit') or '')
+        if not remaining:
+            if buy_limit:
+                remaining = f'本轮限购{buy_limit}个'
+            else:
+                remaining = f"{item.get('starttime', '')} {item.get('endtime', '')}".strip() or '本轮限购--个'
 
     limit_bbox = draw.textbbox((0, 0), remaining, font=font_limit)
     limit_w = max(393, limit_bbox[2] - limit_bbox[0] + 60)
     limit_x = 377 - limit_w // 2
     draw.rounded_rectangle((limit_x, 243, limit_x + limit_w, 297), radius=14, fill=CREAM)
-    draw.rounded_rectangle((limit_x + 8, 251, limit_x + limit_w - 8, 289), radius=10, fill=LIMIT_BG)
+    draw.rounded_rectangle(
+        (limit_x + 8, 251, limit_x + limit_w - 8, 289),
+        radius=10,
+        fill=ALL_DAY_BAR_BG if is_all_day else LIMIT_BG,
+    )
     _draw_centered_text(draw, (377, 270), remaining, font_limit, LIMIT_TEXT)
 
     if is_ended:
@@ -456,7 +516,12 @@ async def _draw_merchant_info_classic(merchant_info):
 
         start_time = prop_item.get('starttime', '')
         end_time = prop_item.get('endtime', '')
-        prop_draw.text((210, 152), f'{start_time} ~ {end_time}', (198, 222, 246), skill_font_18, 'lm')
+        prop_time = f'{start_time} ~ {end_time}'
+        prop_time_color = (198, 222, 246)
+        if is_all_day_product(prop_item):
+            prop_time = f'{ALL_DAY_TITLE} {ALL_DAY_PERIOD_TEXT}'
+            prop_time_color = ALL_DAY_TIME_COLOR
+        prop_draw.text((210, 152), prop_time, prop_time_color, skill_font_18, 'lm')
 
         if name in ['炫彩精灵蛋', '棱镜球', '国王球']:
             prop_img.paste(classic_susume, (371, 37), classic_susume)
@@ -476,7 +541,7 @@ TODAY_ROW_GAP = 26
 TODAY_HEADER_H = 58
 TODAY_ROUND_GAP = 28
 TODAY_RED = (196, 62, 54, 255)
-TODAY_ORANGE = (214, 122, 42, 255)
+TODAY_ALL_DAY_BG = (232, 223, 200, 255)
 
 
 def _today_round_period(round_index: int) -> str:
@@ -484,10 +549,6 @@ def _today_round_period(round_index: int) -> str:
         if win['id'] == round_index:
             return win['label']
     return '时间未知'
-
-
-def _today_round_time_label(round_data: dict, round_index: int) -> str:
-    return _today_round_period(round_index)
 
 
 def _today_cell_font(text: str) -> ImageFont.FreeTypeFont:
@@ -543,24 +604,59 @@ async def _draw_today_goods_cell(
     base.paste(cell, (x, y), cell)
 
 
+def _build_today_block(
+    title: str,
+    period: str,
+    products: list,
+    empty_text: str = '待更新',
+    is_all_day_block: bool = False,
+) -> dict:
+    rows = max(1, math.ceil(len(products) / TODAY_COLUMNS)) if products else 1
+    height = TODAY_HEADER_H + 16 + rows * TODAY_CELL_H + (rows - 1) * 12
+    return {
+        'title': title,
+        'period': period,
+        'products': products,
+        'empty_text': empty_text,
+        'is_all_day': is_all_day_block,
+        'height': height,
+    }
+
+
 async def draw_today_merchant_info(rounds: dict):
-    """渲染「今日远行商人」：四轮商品汇总成一张图。"""
+    """渲染「今日远行商人」：全天在售 + 四轮汇总成一张图。"""
     round_count = len(ROUND_WINDOWS)
     content_top = 592
     blocks = []
 
+    all_day_products = collect_all_day_products(rounds)
+    if all_day_products:
+        blocks.append(
+            _build_today_block(
+                ALL_DAY_TITLE,
+                ALL_DAY_PERIOD_TEXT,
+                all_day_products,
+                is_all_day_block=True,
+            )
+        )
+
     for round_index in range(1, round_count + 1):
         round_data = rounds.get(str(round_index)) or {}
-        products = [
+        raw_products = [
             item
             for item in (round_data.get('products') or [])
             if isinstance(item, dict)
         ]
-        rows = max(1, math.ceil(len(products) / TODAY_COLUMNS)) if products else 1
-        height = TODAY_HEADER_H + 16 + rows * TODAY_CELL_H + (rows - 1) * 12
-        blocks.append((round_index, products, rows, height))
+        blocks.append(
+            _build_today_block(
+                f'第{round_index}轮',
+                _today_round_period(round_index),
+                [item for item in raw_products if not is_all_day_product(item)],
+                empty_text='仅全天商品在售' if raw_products else '待更新',
+            )
+        )
 
-    total_height = sum(block[3] + TODAY_ROUND_GAP for block in blocks)
+    total_height = sum(block['height'] + TODAY_ROUND_GAP for block in blocks)
     bottom_frame_top = content_top + total_height
     img_height = bottom_frame_top + 160
 
@@ -574,13 +670,22 @@ async def draw_today_merchant_info(rounds: dict):
     draw.text((468, 432), '今日四轮汇总', font=font_time, fill=(240, 201, 70, 255), stroke_width=10, stroke_fill=DARK)
 
     cursor_y = content_top
-    for round_index, products, rows, height in blocks:
-        draw.rounded_rectangle((20, cursor_y, 1063, cursor_y + height), radius=15, fill=(218, 212, 199, 255))
-
-        time_label = _today_round_time_label(
-            rounds.get(str(round_index)) or {}, round_index
+    for block in blocks:
+        height = block['height']
+        is_all_day_block = block['is_all_day']
+        draw.rounded_rectangle(
+            (20, cursor_y, 1063, cursor_y + height),
+            radius=15,
+            fill=TODAY_ALL_DAY_BG if is_all_day_block else (218, 212, 199, 255),
         )
-        draw.text((44, cursor_y + 14), f'第{round_index}轮', font=font_limit, fill=DARK)
+
+        draw.text(
+            (44, cursor_y + 14),
+            block['title'],
+            font=font_limit,
+            fill=TODAY_RED if is_all_day_block else DARK,
+        )
+        time_label = block['period']
         time_bbox = draw.textbbox((0, 0), time_label, font=font_limit)
         draw.text(
             (1019 - (time_bbox[2] - time_bbox[0]), cursor_y + 14),
@@ -589,6 +694,7 @@ async def draw_today_merchant_info(rounds: dict):
             fill=(94, 90, 84, 255),
         )
 
+        products = block['products']
         if products:
             for index, product in enumerate(products):
                 row = index // TODAY_COLUMNS
@@ -600,7 +706,7 @@ async def draw_today_merchant_info(rounds: dict):
             _draw_centered_text(
                 draw,
                 (541, cursor_y + TODAY_HEADER_H + 16 + TODAY_CELL_H // 2),
-                '待更新',
+                block['empty_text'],
                 font_empty,
                 GRAY,
             )
@@ -627,5 +733,7 @@ async def draw_merchant_info(merchant_info):
     if style == 'classic':
         return await _draw_merchant_info_classic(merchant_info)
     if style == 'axin':
+        from .axin_style import draw_merchant_info_axin
+
         return await draw_merchant_info_axin(merchant_info)
     return await _draw_merchant_info_new(merchant_info)

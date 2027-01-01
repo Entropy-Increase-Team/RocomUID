@@ -15,6 +15,7 @@ from gsuid_core.utils.image.image_tools import get_pic
 from ..utils.fonts.rocom_fonts import rc_font_34, rc_font_40, rc_font_46, rc_font_84
 from ..utils.image import fairytale as ft
 from ..utils.image.image_tools import get_footer, FOOTER
+from .draw_info_image import ALL_DAY_PERIOD_TEXT, ALL_DAY_TITLE, is_all_day_product
 
 # 名称自动缩字号（放不下就降一档），避免长名溢出卡框
 _NAME_FONTS_H = [rc_font_46, rc_font_40, rc_font_34]
@@ -78,17 +79,6 @@ def _fit_box(im, mw, mh):
     )
 
 
-def _placeholder_icon(tier):
-    color = {
-        "red": (220, 120, 120),
-        "purple": (170, 140, 210),
-        "blue": (120, 170, 220),
-    }[tier]
-    im = Image.new("RGBA", (180, 180), (0, 0, 0, 0))
-    ImageDraw.Draw(im).ellipse((10, 10, 170, 170), fill=(*color, 255))
-    return im
-
-
 # 品质排序：红→紫→蓝（仅排版用；list.sort 稳定，同品质保持接口原序）
 _TIER_RANK = {"red": 0, "purple": 1, "blue": 2}
 
@@ -143,6 +133,9 @@ def _date_time(item):
     end = str(item.get("endtime") or item.get("endTime") or "")
     time_line = f"{stime} ~ {end}" if stime else end
 
+    if is_all_day_product(item):
+        time_line = f"{ALL_DAY_TITLE} {ALL_DAY_PERIOD_TEXT}"
+
     if not date and not time_line:
         remaining = item.get("remainingStr") or item.get("limit") or ""
         if remaining:
@@ -182,13 +175,17 @@ def _draw_card(item, w, h):
     name = _item_name(item)
     card = _card_bg(tier, w, h, seed=sum(ord(c) for c in name))
     cd = ImageDraw.Draw(card)
-    icon = item.get("_icon") or _placeholder_icon(tier)
+    icon = item.get("_icon")
     date, time_line = _date_time(item)
 
     isz = int(h * 0.62)
-    ic = _icon_with_edge(icon, isz - 12)
-    ft.paste_center(card, ic, CARD_INSET + 14 + ic.width // 2, h // 2)
-    tx = CARD_INSET + 14 + ic.width + 22
+    if icon is not None:
+        ic = _icon_with_edge(icon, isz - 12)
+        ft.paste_center(card, ic, CARD_INSET + 14 + ic.width // 2, h // 2)
+        icon_w = ic.width
+    else:
+        icon_w = isz
+    tx = CARD_INSET + 14 + icon_w + 22
     nf = _pick_font(name, _NAME_FONTS_H, w - CARD_INSET - tx - 6)
     cd.text((tx, h // 2 - 28), name, font=nf, fill=NAME_COLOR, anchor="lm")
     _draw_cute(cd, (tx, h // 2 + 8), date, 20, TIME_COLOR, anchor="lm")

@@ -794,48 +794,55 @@ class WegameApi():
         logger.warning(f'[Rocom API] 物品图标查询失败: item_id={item_id_int}')
         return None
 
-    def _build_merchant_round_time(
+    def _build_merchant_item_time(
         self,
-        goods: list,
+        item: Dict[str, Any],
         now: float,
     ) -> tuple[str, str]:
-        """组装展示用的本轮开始 / 结束时间。"""
+        """组装单个商品展示用的开始 / 结束时间。"""
         local_now = time.localtime(now)
+
+        def day_ts(hour: int) -> float:
+            return time.mktime(
+                (
+                    local_now.tm_year,
+                    local_now.tm_mon,
+                    local_now.tm_mday,
+                    hour,
+                    0,
+                    0,
+                    local_now.tm_wday,
+                    local_now.tm_yday,
+                    local_now.tm_isdst,
+                )
+            )
+
         round_hour = MERCHANT_ROUND_HOURS[0]
         for hour in MERCHANT_ROUND_HOURS:
             if local_now.tm_hour >= hour:
                 round_hour = hour
+        round_start_ts = day_ts(round_hour)
 
-        start_ts = time.mktime(
-            (
-                local_now.tm_year,
-                local_now.tm_mon,
-                local_now.tm_mday,
-                round_hour,
-                0,
-                0,
-                local_now.tm_wday,
-                local_now.tm_yday,
-                local_now.tm_isdst,
-            )
+        try:
+            next_refresh_time = int(item.get('next_refresh_time') or 0)
+        except (TypeError, ValueError):
+            next_refresh_time = 0
+        try:
+            disable_time = int(item.get('disable_time') or 0)
+        except (TypeError, ValueError):
+            disable_time = 0
+
+        if next_refresh_time > 0:
+            start_ts = round_start_ts
+            end_ts = next_refresh_time
+        else:
+            start_ts = day_ts(MERCHANT_ROUND_HOURS[0])
+            end_ts = disable_time if disable_time > 0 else round_start_ts + 4 * 3600
+
+        return (
+            time.strftime('%m月%d日 %H:%M', time.localtime(start_ts)),
+            time.strftime('%H:%M', time.localtime(end_ts)),
         )
-        starttime = time.strftime('%m月%d日 %H:%M', time.localtime(start_ts))
-
-        endtime = ''
-        for item in goods:
-            if not isinstance(item, dict):
-                continue
-            try:
-                next_refresh_time = int(item.get('next_refresh_time') or 0)
-            except (TypeError, ValueError):
-                continue
-            if next_refresh_time > now:
-                endtime = time.strftime('%H:%M', time.localtime(next_refresh_time))
-                break
-
-        if not endtime:
-            endtime = time.strftime('%H:%M', time.localtime(start_ts + 4 * 3600))
-        return starttime, endtime
 
     @staticmethod
     def _parse_ingame_price(price: Any) -> int:
@@ -887,7 +894,6 @@ class WegameApi():
             item_id_by_goods_id[str(goods_id)] = item.get('item_id')
 
         now = time.time()
-        starttime, endtime = self._build_merchant_round_time(goods, now)
 
         # 当前时间已经越过返回的刷新时间戳，这份数据不是本轮
         refresh_times = []
@@ -912,18 +918,25 @@ class WegameApi():
             if not isinstance(item, dict):
                 continue
             goods_key = str(item.get('goods_id'))
-            name = name_by_goods_id.get(goods_key) or ''
+            name = (
+                name_by_goods_id.get(goods_key)
+                or str(item.get('goods_name') or item.get('name') or '').strip()
+            )
             item_id = item_id_by_goods_id.get(goods_key)
             if not name:
                 name = '未知商品'
+                logger.warning(
+                    f'[Rocom API] Ingame 远行商人商品名称缺失, 使用未知商品: '
+                    f'goods_id={goods_key}, item_id={item_id}'
+                )
 
             image = await self.get_item_icon(item_id)
             if not image:
                 logger.warning(
-                    f'[Rocom API] Ingame 远行商人商品图标缺失, 视为拉取失败: '
-                    f'goods_id={goods_key}, name={name}'
+                    f'[Rocom API] Ingame 远行商人商品图标缺失, 使用空白占位: '
+                    f'goods_id={goods_key}, item_id={item_id}, name={name}'
                 )
-                return []
+                image = ''
 
             price = self._parse_ingame_price(item.get('price'))
             try:
@@ -931,10 +944,13 @@ class WegameApi():
             except (TypeError, ValueError):
                 buy_limit_num = 0
 
+            starttime, endtime = self._build_merchant_item_time(item, now)
+
             products.append(
                 {
                     'name': name,
                     'goods_name': name,
+                    'goods_id': goods_key,
                     'image': image,
                     'iconUrl': image,
                     'starttime': starttime,

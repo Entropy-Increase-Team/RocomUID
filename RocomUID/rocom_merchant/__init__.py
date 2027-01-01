@@ -67,9 +67,7 @@ def _is_valid_merchant_info(merchant_info: Any) -> bool:
     for item in merchant_info:
         if not isinstance(item, dict):
             return False
-        if not item.get('name') or not item.get('image'):
-            return False
-        if not item.get('starttime') or not item.get('endtime'):
+        if not item.get('name') or not item.get('starttime') or not item.get('endtime'):
             return False
 
     return True
