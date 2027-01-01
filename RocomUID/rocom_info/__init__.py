@@ -8,6 +8,7 @@ from .draw_egg_image import draw_egg_info
 from ..utils.error_reply import prefix as P
 from ..utils.convert import (
     get_rocom_name, get_pet_info, pet_list, skill_list, UNDISCOVERED_EGG_GROUP,
+    normalize_form,
 )
 from ..rocom_config.rocom_config import RC_CONFIG
 from ..utils.rocom_api import wegame_api
@@ -105,7 +106,7 @@ def _convert_magic_book_pet(data):
     local.update({
         'id': overview['pet_id'],
         'name': overview.get('name', local.get('name', '未知精灵')),
-        'form': overview.get('form') or local.get('form', ''),
+        'form': normalize_form(overview.get('form') or local.get('form', '')),
         'icon': local.get('icon', 'JL_dimo'),
         'unit_type': overview.get('type_names') or local.get('unit_type', ['无']),
         'egg_group': overview.get('egg_group_names') or [],

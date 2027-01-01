@@ -2,6 +2,7 @@ from fuzzywuzzy import process
 import pygtrie
 from pathlib import Path
 import json
+import re
 
 Excel_path = Path(__file__).parent
 MAP_PATH = Excel_path / 'map'
@@ -186,6 +187,18 @@ def _build_breeding_map():
 _breeding_map = _build_breeding_map()
 
 
+_EMPTY_FORMS = frozenset({'', 'default', '本来的样子'})
+
+
+def normalize_form(form):
+    """把默认/本来形态统一成空串，避免图鉴里多出「本来的样子」标记。"""
+    form = str(form or '').strip()
+    return '' if form in _EMPTY_FORMS else form
+
+
+_LEVEL_COND_RE = re.compile(r'(?:达到|LV)\s*\d+\s*级?', re.IGNORECASE)
+
+
 def _build_evolution_list(pet_id):
     """从进化链数据还原完整进化链（与图鉴绘制的 3 个位置对应）。"""
     lineage = _lineage_raw.get(str(pet_id)) or {}
@@ -197,13 +210,12 @@ def _build_evolution_list(pet_id):
     for node in nodes[:3]:
         target_id = node.get('pet_id')
         target = _pet_raw_by_id.get(str(target_id)) or {}
-        form = node.get('form') or target.get('form') or ''
-        if form == 'default':
-            form = ''
+        form = normalize_form(node.get('form') or target.get('form'))
         name = node.get('name', '')
         conditions = [
             str(text) for text in (node.get('conditions') or [])
             if '等级' not in str(text)
+            and not _LEVEL_COND_RE.fullmatch(str(text).strip())
         ]
         evolution_list.append({
             'pet_id': target_id,
@@ -220,9 +232,7 @@ def _build_pet(entry):
     pet_id = entry.get('pet_id')
     unit_ids = _parse_id_list(entry.get('unit_type_list'))
     unit_names = [UNIT_TYPE_NAME.get(item, '无') for item in unit_ids]
-    form = entry.get('form') or ''
-    if form == 'default':
-        form = ''
+    form = normalize_form(entry.get('form'))
 
     return {
         'id': pet_id,
