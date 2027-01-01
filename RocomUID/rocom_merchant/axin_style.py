@@ -15,7 +15,12 @@ from gsuid_core.utils.image.image_tools import get_pic
 from ..utils.fonts.rocom_fonts import rc_font_34, rc_font_40, rc_font_46, rc_font_84
 from ..utils.image import fairytale as ft
 from ..utils.image.image_tools import get_footer, FOOTER
-from .draw_info_image import ALL_DAY_PERIOD_TEXT, ALL_DAY_TITLE, is_all_day_product
+from .draw_info_image import (
+    ALL_DAY_PERIOD_TEXT,
+    ALL_DAY_TITLE,
+    _build_price_row,
+    is_all_day_product,
+)
 
 # 名称自动缩字号（放不下就降一档），避免长名溢出卡框
 _NAME_FONTS_H = [rc_font_46, rc_font_40, rc_font_34]
@@ -134,7 +139,8 @@ def _date_time(item):
     time_line = f"{stime} ~ {end}" if stime else end
 
     if is_all_day_product(item):
-        time_line = f"{ALL_DAY_TITLE} {ALL_DAY_PERIOD_TEXT}"
+        date = ALL_DAY_TITLE
+        time_line = ALL_DAY_PERIOD_TEXT
 
     if not date and not time_line:
         remaining = item.get("remainingStr") or item.get("limit") or ""
@@ -169,8 +175,36 @@ def _item_name(item):
     return str(item.get("name") or item.get("goods_name") or "未知商品")
 
 
+def _draw_price_badge(card, item):
+    """卡片左上角贴价格徽章。"""
+    price_row = _build_price_row(
+        item,
+        price_size=30,
+        coin_size=22,
+        max_width=140,
+        unit_fill=(150, 82, 24),
+        unit_stroke=(250, 244, 228),
+    )
+    if price_row is None:
+        return
+    pad_x, pad_y = 8, 5
+    w = price_row.width + pad_x * 2
+    h = price_row.height + pad_y * 2
+    badge = Image.new("RGBA", (w + 6, h + 6), (0, 0, 0, 0))
+    badge_draw = ImageDraw.Draw(badge)
+    badge_draw.rounded_rectangle(
+        (3, 3, w + 2, h + 2),
+        radius=(h + 1) // 2,
+        fill=(250, 244, 228, 255),
+        outline=(*NAME_COLOR, 255),
+        width=3,
+    )
+    badge.alpha_composite(price_row, (3 + pad_x, 3 + pad_y))
+    card.alpha_composite(badge, (-10, -8))
+
+
 def _draw_card(item, w, h):
-    """单张商品卡（横排）：卡模板底 + icon(细白边) + 名称/日期/时间段。"""
+    """单张商品卡（横排）：卡模板底 + icon(细白边) + 名称/日期/时间段 + 左上角价格。"""
     tier = item.get("tier", "blue")
     name = _item_name(item)
     card = _card_bg(tier, w, h, seed=sum(ord(c) for c in name))
@@ -188,8 +222,17 @@ def _draw_card(item, w, h):
     tx = CARD_INSET + 14 + icon_w + 22
     nf = _pick_font(name, _NAME_FONTS_H, w - CARD_INSET - tx - 6)
     cd.text((tx, h // 2 - 28), name, font=nf, fill=NAME_COLOR, anchor="lm")
-    _draw_cute(cd, (tx, h // 2 + 8), date, 20, TIME_COLOR, anchor="lm")
+    is_all_day = is_all_day_product(item)
+    _draw_cute(
+        cd,
+        (tx, h // 2 + 8),
+        date,
+        20,
+        (176, 100, 24) if is_all_day else TIME_COLOR,
+        anchor="lm",
+    )
     _draw_cute(cd, (tx, h // 2 + 32), time_line, 20, TIME_COLOR, anchor="lm")
+    _draw_price_badge(card, item)
     return card
 
 

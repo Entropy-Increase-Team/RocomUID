@@ -60,6 +60,9 @@ GRAY = (131, 127, 118, 255)
 LIMIT_BG = (135, 128, 112, 255)
 LIMIT_TEXT = (253, 247, 233, 255)
 
+CARD_TEXT_LEFT_X = 210
+CARD_PRICE_CENTER_Y = 162
+
 ROUND_WINDOWS = [
     {'id': 1, 'label': '08:00-11:59', 'start': 8, 'end': 12},
     {'id': 2, 'label': '12:00-15:59', 'start': 12, 'end': 16},
@@ -282,6 +285,85 @@ def _extract_price(item: dict) -> str:
         return str(int(raw))
     except (TypeError, ValueError):
         return str(raw)
+
+
+def _price_or_none(item: dict):
+    """取可用单价文本。"""
+    price = _extract_price(item)
+    if not price or price == '0':
+        return None
+    return price
+
+
+def _build_price_row(
+    item: dict,
+    price_size: int = 38,
+    coin_size: int = 26,
+    max_width: int = 250,
+    unit_fill: tuple[int, int, int] = (198, 222, 246),
+    unit_stroke: tuple[int, int, int] = (22, 58, 92),
+) -> Image.Image | None:
+    price = _price_or_none(item)
+    if not price:
+        return None
+
+    coin_gap = 6
+    tuck = int(price_size * 0.3)
+    unit_gap = int(price_size * 0.42)
+    unit_size = max(18, round(price_size * 0.45))
+    price_font = number_font(price_size)
+    unit_font = number_font(unit_size)
+
+    def _group_width() -> float:
+        price_w = price_font.getlength(price) - 3 * (len(price) - 1)
+        return coin_size + coin_gap + price_w - tuck + unit_gap + unit_font.getlength('个')
+
+    while price_size > 22 and _group_width() > max_width:
+        price_size -= 2
+        tuck = int(price_size * 0.3)
+        unit_gap = int(price_size * 0.42)
+        unit_size = max(18, round(price_size * 0.45))
+        price_font = number_font(price_size)
+        unit_font = number_font(unit_size)
+
+    layer = Image.new('RGBA', (max_width + 120, price_size * 3 + 60), (0, 0, 0, 0))
+    layer_draw = ImageDraw.Draw(layer)
+    coin_x = 40
+    price_x = coin_x + coin_size + coin_gap
+    price_w = _draw_gradient_text(
+        layer,
+        (price_x, price_size),
+        price,
+        price_font,
+        stroke_width=3,
+        tracking=-3,
+    )
+    ink = layer.split()[-1].point(lambda v: 255 if v > 8 else 0).getbbox()
+    price_y = (ink[1] + ink[3]) // 2  # 数字墨迹中心，金币和 /个 都挂它
+
+    coin = coin_icon.resize((coin_size, coin_size), Image.Resampling.LANCZOS)
+    _paste_with_outline(layer, coin, (coin_x, price_y - coin_size // 2), outline=3, offset=(0, 0))
+
+    slash_x = price_x + price_w - tuck
+    layer_draw.text(
+        (slash_x, price_y - int(price_size * 0.4)),
+        '/',
+        font=price_font,
+        fill=unit_fill,
+        stroke_width=2,
+        stroke_fill=unit_stroke,
+    )
+    layer_draw.text(
+        (slash_x + unit_gap, price_y),
+        '个',
+        font=unit_font,
+        fill=unit_fill,
+        stroke_width=2,
+        stroke_fill=unit_stroke,
+    )
+
+    ink = layer.split()[-1].point(lambda v: 255 if v > 8 else 0).getbbox()
+    return layer.crop(ink)
 
 
 def _is_hot_item(item: dict) -> bool:
@@ -512,7 +594,9 @@ async def _draw_merchant_info_classic(merchant_info):
 
         prop_draw = ImageDraw.Draw(prop_img)
         name = str(prop_item.get('name') or prop_item.get('goods_name') or '未知商品')
-        prop_draw.text((210, 116), name, (255, 255, 63), rc_font_40, 'lm')
+        price_row = _build_price_row(prop_item)
+        name_y, time_y = (94, 130) if price_row is not None else (114, 150)
+        prop_draw.text((CARD_TEXT_LEFT_X, name_y), name, (255, 255, 63), rc_font_40, 'lm')
 
         start_time = prop_item.get('starttime', '')
         end_time = prop_item.get('endtime', '')
@@ -521,7 +605,13 @@ async def _draw_merchant_info_classic(merchant_info):
         if is_all_day_product(prop_item):
             prop_time = f'{ALL_DAY_TITLE} {ALL_DAY_PERIOD_TEXT}'
             prop_time_color = ALL_DAY_TIME_COLOR
-        prop_draw.text((210, 152), prop_time, prop_time_color, skill_font_18, 'lm')
+        prop_draw.text((CARD_TEXT_LEFT_X, time_y), prop_time, prop_time_color, skill_font_18, 'lm')
+
+        if price_row is not None:
+            prop_img.alpha_composite(
+                price_row,
+                (CARD_TEXT_LEFT_X - 7, CARD_PRICE_CENTER_Y - price_row.height // 2),
+            )
 
         if name in ['炫彩精灵蛋', '棱镜球', '国王球']:
             prop_img.paste(classic_susume, (371, 37), classic_susume)
